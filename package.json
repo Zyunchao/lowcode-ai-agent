@@ -1,0 +1,21 @@
+{
+  "name": "lowcode-ai-agent",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^24.22.3 || >=26.13.1"
+  },
+  "exports": {
+    "./stage-a": "./src/stage-a.ts",
+    "./canvas-contract": "./src/canvas-contract.ts",
+    "./browser-client": {
+      "types": "./src/browser/api.d.ts",
+      "import": "./dist/browser-client.js"
+    }
+  },
+  "scripts": {
+    "start": "bash ./start.sh",
+    "build:browser": "bash ./build-browser.sh"
+  }
+}
