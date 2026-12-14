@@ -1,0 +1,7 @@
+- id: agent-default-model
+  config:
+    provider: plan35-service-fixture
+    model: plan35-service-fixture
+- insert:
+    - id: lowcode-service-fixture
+      name: ./service-model-fixture.mjs

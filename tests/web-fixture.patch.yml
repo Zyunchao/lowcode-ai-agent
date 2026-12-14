@@ -1,0 +1,19 @@
+- id: session-title-llm
+  disabled: true
+- id: agent-default-model
+  config:
+    provider: plan35-fixture
+    model: plan35-fixture
+- id: preset-standard
+  config:
+    id: standard
+    order: 1
+    plugins:
+      - id: tool-ask-user
+        name: '@deepseek-ai/dsh-tool-ask-user'
+        config:
+          mode: timed
+          timeout: 1
+- insert:
+    - id: lowcode-web-fixture
+      name: ./web-model-fixture.mjs
