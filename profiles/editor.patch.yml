@@ -1,0 +1,3 @@
+- insert:
+    - id: lowcode-editor-host
+      name: ../src/editor-host.ts

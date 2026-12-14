@@ -1,0 +1,3 @@
+- insert:
+    - id: lowcode-stage-a
+      name: ../../src/host-probe.mjs
