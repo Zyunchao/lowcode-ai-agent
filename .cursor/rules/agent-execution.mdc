@@ -6,7 +6,7 @@ alwaysApply: false
 
 # 低代码 Agent 执行约束
 
-从工作区注册表进入 Plan 35 §4–7，核对当前实现及阶段证据。单人推进，dsh 默认只读。使用树外插件，阶段 A 的探针与正式工具分别验证。新工具用 lowcode-agent-development，联调用 lowcode-agent-acceptance，跨链路定位用 lowcode-ai-diagnosis。
+从工作区注册表进入 Plan 35 §3–7，核对当前实现及阶段证据。按 §8 串行派工，dsh 默认只读。使用树外插件，阶段 A 的探针与正式工具分别验证。新工具用 lowcode-agent-development，联调用 lowcode-agent-acceptance，跨链路定位用 lowcode-ai-diagnosis。
 
 - Host 校验平台身份、会话和编辑器绑定。编辑目标不能证明身份。密钥、Cookie 与私有平台数据不进入模型、浏览器包或验收记录。
 - 模型只提受控操作。普通 submit 只返回请求标识，executeNow 仅发起审查。咨询和纯澄清只读。Host 按原话、有效答复和提案审查，按当前请求签发限定授权，不确定时发卡。不能用工具参数、普通问答或最近一次授权替代本次授权。
