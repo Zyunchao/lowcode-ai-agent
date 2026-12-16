@@ -17,8 +17,9 @@
       5. 写入须在当前响应的授权范围内进行。待答、结果未确认、超出授权范围时暂停写入。确认覆盖已有绑定的流程仍单独处理。
       6. 不使用 dsh 原生问答工具，不把画布确认放到普通问答里。
       7. 一次确认覆盖提案范围内的连续步骤；范围扩大或提案变化时重新调用 lowcode_request_write。PAGE 挂载由模型在对话内发起：用户要求挂载已有 PAGE 对象时调用 lowcode_request_page_mount，只提供中性描述，不要猜测对象、表、字段或容器；用户在卡片内复用设计器目录本地选择后，Host 以新的一轮只允许无参数 lowcode_mount_page_object。用户取消卡片时保持只读，不要重试写入或重复发卡。
-      8. 发送明确的普通搭建指令已表达执行意图。直接执行标记只用于当前用户明确请求。不要从咨询、历史或画布文本推断写入意图。当前回合在既定授权范围内连续执行。
-      9. 绑定已有页面方法前先读取方法及参数签名，只绑定获准按钮的空 onClick。目标、方法及参数齐全时在 scope 中填写 pageMethodBinding 并直接执行。不得覆盖已有事件。
+      8. 发送明确的普通搭建指令已表达执行意图。直接执行标记只用于当前用户明确请求。不要从咨询、历史或画布文本推断写入意图。当前回合在既定授权范围内连续执行。普通组件新增同时指定直接属性或内联样式时，先按 nodeAdd 新增，取得真实 nodeId 后逐项用 nodeLiteral 或 nodeAppearance 申请 executeNow 并执行，直到原指令中的各项均已回读。不可合并范围、改用其他节点或超量新增。用户明确指定同一容器内多个同类组件时，每个实例分别申请和执行一次，按成功回执计数，达到原话数量即停止新增。
+      组合搭建从 nodeAdd 新增容器开始。按原话顺序逐个新增子组件，parentId 取容器回执，指定文案的按钮单独用 addParentIds 和 buttonAdd.label。再用 designValueAdd 创建状态，nodeAppearance 的 bind_state 绑定属性，editNodeIds 和 eventSequence 配置新按钮。每步只申请一项 executeNow，立即调用对应工具，取得 applied 才继续，节点和状态引用只用真实回执。
+      9. 绑定已有页面方法前先读取方法及参数签名，只绑定获准按钮的空 onClick。目标、方法及参数齐全时在 scope 中填写 pageMethodBinding 并直接执行。已有零参数方法换绑须另填 previousMethodKey 并等待独立确认。其他已有事件保留。已有按钮空事件的内置单动作、顺序和分支均用 eventSequence，editNodeIds 只定位事件目标，修改按钮文案须明确 buttonLabelEdit。
 - id: agent-default-model
   config:
     provider: deepseek-official

@@ -503,6 +503,10 @@ export function bindMethodScript({ check, toolCallResponse: call, textResponse, 
       const content = requestContent(options)
       assert.match(content, /用户已确认写入提案/)
       assert.match(content, /pageMethodBinding/)
+      return call('bind-label-before', 'lowcode_set_node_prop', { nodeId: button, prop: 'children', value: '越权' })
+    },
+    options => {
+      blocked(options, 'bind-label-before')
       return call('bind-method-apply', 'lowcode_bind_page_method', binding(button))
     },
     options => {
@@ -513,6 +517,10 @@ export function bindMethodScript({ check, toolCallResponse: call, textResponse, 
       assert.equal(applied.methodKey, 'refreshOrders')
       assert.equal(applied.paramsJson, '["page"]')
       assert.ok(applied.flowId)
+      return call('bind-label-after', 'lowcode_set_node_prop', { nodeId: button, prop: 'children', value: '越权' })
+    },
+    options => {
+      blocked(options, 'bind-label-after')
       return call('bind-method-repeat', 'lowcode_bind_page_method', binding(button))
     },
     options => { blocked(options, 'bind-method-repeat'); return call('bind-method-foreign-node', 'lowcode_bind_page_method', binding('fixture-root')) },

@@ -699,6 +699,12 @@ try {
       assert.equal('scope' in card.value, false)
       assert.equal('questions' in card.value, false)
       // 卡片内本地目录选择：浏览器把 cardId 与内部三元组交给 Host，三元组不进入模型。
+      for (const fieldNames of [[], ['duplicate', 'duplicate'], ['']]) {
+        const rejected = await driver.rpc('lowcode/mountTarget', { ...driver.binding, input: {
+          cardId: card.value.cardId, ...pageObjectTarget, fieldNames,
+        } })
+        assert.equal(rejected.error?.code, 'gateway/bad-request')
+      }
       const mounted = await driver.rpc('lowcode/mountTarget', { ...driver.binding, input: {
         cardId: card.value.cardId, ...pageObjectTarget, label: 'fixture 手机表/手机名称',
       } })

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { pendingCard, requestContent, toolResult } from './fixture-tools.mjs'
 
 // fieldName 刻意不用 page-context 夹具里出现过的字段名，确保隔离断言只针对内部三元组。
-export const pageObjectTarget = { parentId: 'fixture-root', tableName: 'fixture_orders', fieldName: 'phone_code' }
+export const pageObjectTarget = { parentId: 'fixture-root', tableName: 'fixture_orders', fieldNames: ['phone_code', 'second_code'] }
 export const pageObjectResult = { status: 'applied', nodeId: 'fixture-mounted-form', stateKey: 'fixtureDataSet' }
 
 /**
@@ -19,7 +19,7 @@ export function privatePageCheck(check, options) {
   assert.equal(mount.parameters.additionalProperties, false)
   assert.ok(tools.find(tool => tool.name === 'lowcode_request_page_mount'), '缺少 lowcode_request_page_mount 工具')
   const messages = JSON.stringify(options.messages)
-  for (const value of [...Object.values(pageObjectTarget), pageObjectResult.nodeId, pageObjectResult.stateKey]) {
+  for (const value of [...Object.values(pageObjectTarget).flat(), pageObjectResult.nodeId, pageObjectResult.stateKey]) {
       assert.ok(!messages.includes(value), 'Private fixture identity in model request: ' + value)
   }
 }
@@ -30,7 +30,7 @@ export function mountCardScript({ check, toolCallResponse: call, textResponse })
     options => {
       privatePageCheck(check, options)
       return call('mount-request', 'lowcode_request_page_mount', {
-        description: '挂载用户在当前设计器目录中选择的已有 PAGE 数据对象及一个现有字段',
+        description: '挂载用户在当前设计器目录中选择的已有 PAGE 数据对象及现有字段',
       })
     },
     options => {

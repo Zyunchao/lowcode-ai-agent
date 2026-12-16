@@ -5,7 +5,7 @@ export const canvasTools = {
     parameters: { componentName: { type: 'string' } },
   },
   lowcode_bind_event_sequence: {
-    description: '给按钮空 onClick 配置单次数据集动作、顺序或条件流程。提案 scope.eventSequence 和工具参数相同，已有按钮同时列入 editNodeIds。先读页面目录。动作只允许 {method:"state.set",stateKey,value(非中文字符串)}、{method:"interaction.message",content} 或数据集动作 {method,targets}。dataSetOpt.reload 刷新查询（canReload=true），dataSetOpt.initCurrent 按缓存初始化单记录并恢复新增状态（canInitCurrent=true，不查询）。targets 是页面目录 dataSets 中具有对应能力的键组成的非空去重数组。仅配置点击事件，不立即执行。非分支的 stepsJson 必须是 JSON 数组字符串。单独刷新或初始化时数组长度为 1，多个数据集全部放入同一动作的 targets。两步顺序流程要求两个不同动作。条件流程 stepsJson 为 JSON 对象，仅含 methodKey（用户指定的已有零参数、返回布尔值的页面方法）、whenTrue 和 whenFalse（各一个动作，可同类）。只在返回严格布尔值时执行对应动作。禁止提交表达式、脚本或覆盖已有事件。',
+    description: '给按钮空 onClick 配置单动作、顺序或条件流程。提案 scope.eventSequence 和工具参数相同，已有按钮同时列入 editNodeIds。先读页面目录。动作只允许 {method:"state.set",stateKey,value(非中文字符串)}、{method:"interaction.message",content}、{method:"modal.open"或"modal.close",targetId:本页已绑定布尔状态的TDialog节点ID}、{method:"dom.show"或"dom.hide",targetId:本页普通元素节点ID}、{method:"dom.enable"或"dom.disable",targetId:本页普通按钮节点ID}、{method:"nav.toPage",targetPageId,targetName}（先用 lowcode_read_builtin_actions 指定 namespace 为 nav，照抄 pages 中的 pageId 和 name，不支持外部地址或传参）或数据集动作 {method,targets}。dataSetOpt.reload 刷新查询（canReload=true），dataSetOpt.initCurrent 按缓存初始化单记录并恢复新增状态（canInitCurrent=true，不查询）。targets 是页面目录 dataSets 中具有对应能力的键组成的非空去重数组。仅配置点击事件，不立即执行。非分支的 stepsJson 必须是 JSON 数组字符串。单个动作时数组长度为 1，多个数据集全部放入同一动作的 targets。两步顺序流程要求两个不同动作。条件流程 stepsJson 为 JSON 对象，仅含 methodKey（用户指定的已有零参数、返回布尔值的页面方法）、whenTrue 和 whenFalse（各一个动作，可同类）。只在返回严格布尔值时执行对应动作。禁止提交表达式、脚本或覆盖已有事件。',
     parameters: {
       nodeId: { type: 'string', required: true },
       event: { type: 'string', enum: ['onClick'], required: true },
@@ -13,7 +13,7 @@ export const canvasTools = {
     },
   },
   lowcode_read_builtin_actions: {
-    description: '查询当前 Web PC 事件流程的内置动作目录。可传命名空间筛选，例如 dataSetOpt。返回动作名、参数提示及 canvasConfigurable。只有 true 的动作已通过画布工具开放配置。本工具只读，不执行动作。',
+    description: '查询当前 Web PC 事件流程的内置动作目录。指定 namespace 为 nav 时额外返回可跳转页面 pages。可传命名空间筛选，例如 dataSetOpt。返回动作名、参数提示及 canvasConfigurable。只有 true 的动作已通过画布工具开放配置。本工具只读，不执行动作。',
     parameters: { namespace: { type: 'string' } },
   },
   lowcode_read_page_context: {
@@ -46,7 +46,7 @@ export const canvasTools = {
       proposalJson: {
         type: 'string',
         required: true,
-        description: 'JSON 对象 { summary, scope, executeNow?: true, questions? }。executeNow 仅用于明确且参数齐全的普通搭建指令。summary 是面向用户的中性中文描述；questions 为缺失的关键参数问题数组（每项 { id, text, options?, allowCustom?, payloadType?: "string"|"json" }；当答复用于填充 designValueAdd.payloadJson 且允许自由输入时，必须声明 payloadType：文本设 "string"，数字/布尔/JSON 设 "json"；仅提供选项时使用 JSON 机器值）。scope 形如 { addParentIds?: string[], editNodeIds?: string[], editAddedNodes?: boolean, designValueAdd?: { op, target, payloadJson(JSON 字符串) }, designFieldUpdate?: { kind, stateKey, path, valueJson(JSON 字符串) }, stateUpdate?: { stateKey, valueJson }, stateChange?: { stateKey, value }, pageMethodBinding?: { nodeId, event: "onClick", methodKey, previousMethodKey?, paramsJson? }, eventSequence?: { nodeId, event: "onClick", stepsJson }, nodeAdd?: { parentId, componentName, slotName? }, nodeLiteral?: { nodeId, prop, valueJson }, nodeAppearance?: { nodeId, kind, key, value, targetId? }, nodeMove?: { nodeId, fromParentId, toParentId, anchorId?, position? }, nodeWrap?: { parentId, componentName, nodeIdsJson }, buttonAdd?: { label?: string }, buttonLabelEdit?: { nodeId, value }, composeAddedRegion?: true, messageOnAddedButton?: true }；包装节点单独使用 nodeWrap，参数与 lowcode_wrap_nodes 一致，逐一明确相邻节点。移动组件单独使用 nodeMove，先读大纲以确定源节点、当前父容器和目的容器。同容器相对排序还需明确锚点 anchorId 和 position。单独用 nodeAppearance 授权样式或状态绑定，字段与 lowcode_set_node_appearance 完全相同。表单整体换绑已有本地单记录 DataSet 时，用 nodeAppearance 的 rebind_form_dataset。当前键取自大纲表单节点 bindings 的 dataSet 路径，目标键从页面声明目录核对，提案须等待用户确认。普通组件直接属性修改单独使用 nodeLiteral，先读大纲和物料属性，valueJson 为字符串、有限数字或布尔值的 JSON。已有按钮文案继续使用 buttonLabelEdit。普通组件单次新增使用独立 nodeAdd，先查询物料详情确认 canAddNode，再用大纲确认容器。具名插槽还需查询宿主物料，填写准确 slotName；允许以组件替换物料默认占位文案，保留已有子节点，自定义内容不覆盖。同次提案只提交 nodeAdd，不提交 addParentIds 或其他写动作。范围必须至少包含一种写入动作。单个普通按钮直写时，addParentIds 只填目标容器，使用 buttonAdd；用户指定文案时必须把原文填进 buttonAdd.label，禁止改用 nodeAdd。新增工具会一次写入文案，不必再调用属性工具。未指定时保留默认文案。designValueAdd.target 与 payloadJson 可用占位对象 { "$answer": "<questionId>" } 引用答复（占位对象直接作为字段值，payloadJson 不要写成转义字符串），其他字段不得用占位。键名与初值都缺少时必须用两个不同的问题 ID，文本初值的独立问题声明 payloadType: "string"。新增一级布尔状态且用户未指定初值时，payloadJson 应引用真和假选项的初值问题。',
+        description: 'JSON 对象 { summary, scope, executeNow?: true, questions? }。executeNow 仅用于明确且参数齐全的普通搭建指令。summary 是面向用户的中性中文描述；questions 为缺失的关键参数问题数组（每项 { id, text, options?, allowCustom?, payloadType?: "string"|"json" }；当答复用于填充 designValueAdd.payloadJson 且允许自由输入时，必须声明 payloadType：文本设 "string"，数字/布尔/JSON 设 "json"；仅提供选项时使用 JSON 机器值）。scope 形如 { addParentIds?: string[], editNodeIds?: string[], editAddedNodes?: boolean, designValueAdd?: { op, target, payloadJson(JSON 字符串) }, designFieldUpdate?: { kind, stateKey, path, valueJson(JSON 字符串) }, stateUpdate?: { stateKey, valueJson }, stateChange?: { stateKey, value }, pageMethodBinding?: { nodeId, event: "onClick", methodKey, previousMethodKey?, paramsJson? }, eventSequence?: { nodeId, event: "onClick", stepsJson }, nodeAdd?: { parentId, componentName, slotName? }, nodeLiteral?: { nodeId, prop, valueJson }, nodeAppearance?: { nodeId, kind, key, value, targetId? }, nodeMove?: { nodeId, fromParentId, toParentId, anchorId?, position? }, nodeWrap?: { parentId, componentName, nodeIdsJson }, buttonAdd?: { label?: string }, buttonLabelEdit?: { nodeId, value }, composeAddedRegion?: true, messageOnAddedButton?: true }；包装节点单独使用 nodeWrap，参数与 lowcode_wrap_nodes 一致，逐一明确相邻节点。移动组件单独使用 nodeMove，先读大纲以确定源节点、当前父容器和目的容器。同容器相对排序还需明确锚点 anchorId 和 position。nodeAppearance 与 nodeLiteral 各自单独提交，只填对应动作，禁止附带 editNodeIds、editAddedNodes、addParentIds。用 nodeAppearance 授权样式或状态绑定，字段与 lowcode_set_node_appearance 完全相同。表单整体换绑已有本地单记录 DataSet 时，用 nodeAppearance 的 rebind_form_dataset。明确要克隆到新键并换绑时单独用 clone_form_dataset，必须等待确认。当前键取自大纲表单节点 bindings 的 dataSet 路径，目标键从页面声明目录核对，提案须等待用户确认。普通组件直接属性修改单独使用 nodeLiteral，先读大纲和物料属性，valueJson 是对原始值做 JSON.stringify 后的字符串，文本须保留 JSON 双引号。已有按钮文案继续使用 buttonLabelEdit。普通组件单次新增使用独立 nodeAdd，先查询物料详情确认 canAddNode，再用大纲确认容器。具名插槽还需查询宿主物料，填写准确 slotName；允许以组件替换物料默认占位文案，保留已有子节点，自定义内容不覆盖。同次提案只提交 nodeAdd，不提交 addParentIds 或其他写动作。用户同时指定属性或内联样式时，新增成功后使用返回的真实 nodeId，逐项申请 executeNow 的 nodeLiteral 或 nodeAppearance 并执行。范围必须至少包含一种写入动作。单个普通按钮直写时，addParentIds 只填目标容器，使用 buttonAdd；用户指定文案时必须把原文填进 buttonAdd.label，禁止改用 nodeAdd。新增工具会一次写入文案，不必再调用属性工具。未指定时保留默认文案。designValueAdd.target 与 payloadJson 可用占位对象 { "$answer": "<questionId>" } 引用答复（占位对象直接作为字段值，payloadJson 不要写成转义字符串），其他字段不得用占位。键名与初值都缺少时必须用两个不同的问题 ID，文本初值的独立问题声明 payloadType: "string"。新增一级布尔状态且用户未指定初值时，payloadJson 应引用真和假选项的初值问题。',
       },
     },
   },
@@ -87,13 +87,13 @@ export const canvasTools = {
     },
   },
   lowcode_set_node_appearance: {
-    description: '为现有普通 Web 组件设置单个行内样式或将属性绑定到已存在的一级字面量状态。style：设置组件行内样式。style_target：只设置物料详情 styleTargets 声明且实际渲染的一个区域，targetId 填声明 ID。page_style：设置当前 Web PC 页面根元素的一项 CSS 声明。page_class_style：为当前页内已有的单个静态组件类名设置一项 CSS 声明，targetId 只填类名，不带点或其他选择器。page_selector_style：用 targetId 指定由静态类名组成的后代或直接子级选择器，例如 .group > .item；多项可用逗号分隔，每项须由已有静态类名及受支持的层级组成；末尾可加一个 hover、focus、focus-visible、focus-within 或 active 交互伪类；不支持其他伪类和属性选择器。页面样式的 nodeId 都填大纲的 Page 根 ID。各样式的 key 都是 camelCase CSS 属性，value 是 CSS 字符串。bind_state：key 是物料属性，value 只填真实状态键（不写表达式），先查页面声明目录。bind_state_path：value 填已有普通对象状态的字段路径，例如 filters.display.title，不带 this，只支持标量字段。bind_dataset_field：先查页面声明目录，value 填已有单记录 DataSet 的 current 标量字段路径，格式为 DataSet键.current.字段名，不带 this。只绑定当前还是字面量的普通组件属性。bind_computed：value 填页面声明目录中已有的只读计算属性名称，当前支持读取一级标量状态的 getter，只写未绑定的属性。replace_state_binding：换绑已有标量状态或单记录 DataSet current 字段引用，先从大纲读取原引用，targetId 填原路径、value 填新路径，均不带 this，必须等待用户确认。clear_state_binding：解除标量状态或单记录 DataSet current 字段绑定，先读取原绑定，targetId 填原状态路径，value 填用户明确指定的 JSON 字面量字符串、布尔值或有限数字，必须等待用户确认。rebind_form_dataset：将当前 TForm 整体换绑到已存在且兼容的本地单记录 DataSet。key 填 data，targetId 填原 DataSet 键，value 填目标 DataSet 键。必须等待用户确认。组件修改先查宿主物料能力，使用相同 nodeAppearance 提案。保留已有绑定和其他样式。',
+    description: '为现有普通 Web 组件设置单个行内样式或将属性绑定到已存在的一级字面量状态。style：设置组件行内样式。style_target：只设置物料详情 styleTargets 声明且实际渲染的一个区域，targetId 填声明 ID。page_style：设置当前 Web PC 页面根元素的一项 CSS 声明。page_class_style：为当前页内已有的单个静态组件类名设置一项 CSS 声明，targetId 只填类名，不带点或其他选择器。page_selector_style：用 targetId 指定由静态类名组成的后代或直接子级选择器，例如 .group > .item；多项可用逗号分隔，每项须由已有静态类名及受支持的层级组成；末尾可加一个 hover、focus、focus-visible、focus-within 或 active 交互伪类；不支持其他伪类和属性选择器。页面样式的 nodeId 都填大纲的 Page 根 ID。各样式的 key 都是 camelCase CSS 属性，value 是 CSS 字符串。bind_state：key 是物料属性，value 只填真实状态键（不写表达式），先查页面声明目录。bind_state_path：value 填已有普通对象状态的字段路径，例如 filters.display.title，不带 this，只支持标量字段。bind_dataset_field：先查页面声明目录，value 填已有单记录 DataSet 的 current 标量字段路径，格式为 DataSet键.current.字段名，不带 this。只绑定当前还是字面量的普通组件属性。bind_computed：value 填页面声明目录中已有的只读计算属性名称，当前支持读取一级标量状态的 getter，只写未绑定的属性。replace_state_binding：换绑已有标量状态或单记录 DataSet current 字段引用，先从大纲读取原引用，targetId 填原路径、value 填新路径，均不带 this，必须等待用户确认。clear_state_binding：解除标量状态或单记录 DataSet current 字段绑定，先读取原绑定，targetId 填原状态路径，value 填 JSON.stringify(用户指定的字符串、布尔值或有限数字) 的结果，文本必须保留 JSON 双引号，必须等待用户确认。clone_form_dataset：克隆当前本地单记录表单 DataSet 到未占用的新键并换绑，保留原数据。rebind_form_dataset：将当前 TForm 整体换绑到已存在且兼容的本地单记录 DataSet。key 填 data，targetId 填原 DataSet 键，value 填目标 DataSet 键。必须等待用户确认。组件修改先查宿主物料能力，使用相同 nodeAppearance 提案。保留已有绑定和其他样式。',
     parameters: {
       nodeId: { type: 'string', required: true },
-      kind: { type: 'string', enum: ['style', 'style_target', 'page_style', 'page_class_style', 'page_selector_style', 'bind_state', 'bind_state_path', 'bind_dataset_field', 'bind_computed', 'replace_state_binding', 'clear_state_binding', 'rebind_form_dataset'], required: true },
+      kind: { type: 'string', enum: ['style', 'style_target', 'page_style', 'page_class_style', 'page_selector_style', 'bind_state', 'bind_state_path', 'bind_dataset_field', 'bind_computed', 'replace_state_binding', 'clear_state_binding', 'rebind_form_dataset', 'clone_form_dataset'], required: true },
       key: { type: 'string', required: true },
       value: { type: 'string', required: true },
-      targetId: { type: 'string', description: 'style_target 填物料作用点 ID，page_class_style 填当前页面已有的单个类名，page_selector_style 填受控组合选择器。replace_state_binding 和 clear_state_binding 填原状态路径，rebind_form_dataset 填原 DataSet 键。上述操作均必填。' },
+      targetId: { type: 'string', description: 'style_target 填物料作用点 ID，page_class_style 填当前页面已有的单个类名，page_selector_style 填受控组合选择器。replace_state_binding 和 clear_state_binding 填原状态路径，rebind_form_dataset 和 clone_form_dataset 填原 DataSet 键。上述操作均必填。' },
     },
   },
   lowcode_set_node_literal: {
@@ -162,9 +162,9 @@ export const canvasTools = {
     },
   },
   lowcode_add_design_value: {
-    description: '按当前授权新增一个设计态状态、对象字段、数组项、DataSet 字段或样例行。create_state：target 为状态键，payloadJson 为初始值的 JSON 字面量（如布尔 true、字符串 "abc"、数字 1）；create_computed：新增只读计算属性，target 为新的名称，payloadJson 仅包含已有标量状态键 stateKey，由前端生成 getter。update_computed：修改已有只读计算属性的状态来源，target 为计算属性名，payloadJson 包含 previousStateKey 和 stateKey，从页面目录核对原路径；必须等用户确认。create_watch：监听已有一级标量状态的后续变化，target 填状态键，payloadJson 只含已有零参数页面方法键 methodKey，生成可视流程，不覆盖现有监听。update_watch：修改已有的单步状态监听，target 填状态键。先查页面目录 watch.methodKey，payloadJson 只含 previousMethodKey（原方法）和 methodKey（新的已有零参数方法）。仅支持非立即、非深度的单步调用，须独立确认。create_method_flow：仅在用户要求新建可复用的页面流程方法时使用。先查页面目录，target 填新方法名，payloadJson 为两个不同的已有零参数页面方法名组成的 JSON 数组，按数组顺序调用。优先使用等价内置动作或已有方法，禁止包装单个动作或提交源码。update_method_flow：修改已有零参数两步页面流程方法，target 为方法名。先查页面目录 methods[].methodKeys，payloadJson 仅含 previousMethodKeys（原调用顺序）和 methodKeys（新调用顺序），均为两个不同的已有零参数方法名数组。保留方法名称及原绑定，单独提交并等待确认。create_mounted_state_set：在空的 mounted 生命周期中新增一个 state.set 内置动作，target 填已有可写一级字符串状态键，payloadJson 填新字符串的 JSON 字面量。仅在页面挂载后运行，保留设计态初值，不覆盖已有钩子。create_inject：按用户明确给出的上游 Vue 注入键新增对象声明，target 填本地别名，payloadJson 仅含 from；不创建上游来源或设置默认值。create_provide：新增供后代组件注入的 Vue 对象条目，target 填提供键，payloadJson 只接受字符串、布尔值或有限数字的 JSON 字面量。新增不覆盖条目。先查页面声明目录。update_inject：target 填本地名，payloadJson 只含 previousValue（目录中的原 from）和 value（新来源），仅修改无默认值的简单对象注入。update_provide：target 填提供键，仅修改同类型标量。update_mounted_state_set：target 填原状态键，仅修改 mounted 单步 state.set 的字符串赋值。后两项 payloadJson 只含 previousValue 和 value，原值从用户明确说明或本轮已确认结果取得，缺失先澄清。三项修改都要单独确认。add_object_field：payloadJson 为 { "path", "value" }；append_array_item：payloadJson 为追加值；add_dataset_field：payloadJson 为 { "fieldKey", "source", ... }；append_dataset_rows：payloadJson 为行对象数组。不执行运行态或业务数据操作。',
+    description: '按当前授权新增一个设计态状态、对象字段、数组项、DataSet 字段或样例行。create_relation：只新建一对已挂载 PAGE 表单字段的强关联。先读页面声明目录。target 填从表键，payloadJson 仅含 mainTable、mainField、subField 三个名称键。一次确认即同时创建从表查询配置和主字段监听，不另行确认或执行查询。修改或清除关系请引导用户打开关联关系弹框。create_local_form：新建不入库普通表单，target 为新的英文表单键，payloadJson 仅含 parentId（大纲中的容器 ID）、label（表单名称）、fields（按顺序的数组，每项仅含 fieldKey、label、type，type 为 varchar、int、decimal 或 date）。不用于挂载已有数据对象。create_state：target 为状态键，payloadJson 为初始值的 JSON 字面量（如布尔 true、字符串 "abc"、数字 1）；create_computed：新增只读计算属性，target 为新的名称，payloadJson 仅包含已有标量状态键 stateKey，由前端生成 getter。update_computed：修改已有只读计算属性的状态来源，target 为计算属性名，payloadJson 包含 previousStateKey 和 stateKey，从页面目录核对原路径；必须等用户确认。create_watch：监听已有一级标量状态的后续变化，target 填状态键，payloadJson 只含已有零参数页面方法键 methodKey，生成可视流程，不覆盖现有监听。update_watch：修改已有的单步状态监听，target 填状态键。先查页面目录 watch.methodKey，payloadJson 只含 previousMethodKey（原方法）和 methodKey（新的已有零参数方法）。仅支持非立即、非深度的单步调用，须独立确认。create_method_flow：仅在用户要求新建可复用的页面流程方法时使用。先查页面目录，target 填新方法名，payloadJson 为两个不同的已有零参数页面方法名组成的 JSON 数组，按数组顺序调用。优先使用等价内置动作或已有方法，禁止包装单个动作或提交源码。update_method_flow：修改已有零参数两步页面流程方法，target 为方法名。先查页面目录 methods[].methodKeys，payloadJson 仅含 previousMethodKeys（原调用顺序）和 methodKeys（新调用顺序），均为两个不同的已有零参数方法名数组。保留方法名称及原绑定，单独提交并等待确认。create_mounted_state_set：在空的 mounted 生命周期中新增一个 state.set 内置动作，target 填已有可写一级字符串状态键，payloadJson 填新字符串的 JSON 字面量。仅在页面挂载后运行，保留设计态初值，不覆盖已有钩子。create_inject：按用户明确给出的上游 Vue 注入键新增对象声明，target 填本地别名，payloadJson 仅含 from；不创建上游来源或设置默认值。create_provide：新增供后代组件注入的 Vue 对象条目，target 填提供键，payloadJson 只接受字符串、布尔值或有限数字的 JSON 字面量。新增不覆盖条目。先查页面声明目录。update_inject：target 填本地名，payloadJson 只含 previousValue（目录中的原 from）和 value（新来源），仅修改无默认值的简单对象注入。update_provide：target 填提供键，仅修改同类型标量。update_mounted_state_set：target 填原状态键，仅修改 mounted 单步 state.set 的字符串赋值。后两项 payloadJson 只含 previousValue 和 value，原值从用户明确说明或本轮已确认结果取得，缺失先澄清。三项修改都要单独确认。add_object_field：payloadJson 为 { "path", "value" }；append_array_item：payloadJson 为追加值；add_dataset_field：payloadJson 为 { "fieldKey", "source", ... }；append_dataset_rows：payloadJson 为行对象数组。不执行运行态或业务数据操作。',
     parameters: {
-      op: { type: 'string', enum: ['create_state', 'create_computed', 'update_computed', 'create_watch', 'update_watch', 'create_method_flow', 'update_method_flow', 'create_mounted_state_set', 'update_mounted_state_set', 'create_inject', 'update_inject', 'create_provide', 'update_provide', 'add_object_field', 'append_array_item', 'add_dataset_field', 'append_dataset_rows'], required: true },
+      op: { type: 'string', enum: ['create_state', 'create_computed', 'update_computed', 'create_watch', 'update_watch', 'create_method_flow', 'update_method_flow', 'create_mounted_state_set', 'update_mounted_state_set', 'create_inject', 'update_inject', 'create_provide', 'update_provide', 'add_object_field', 'append_array_item', 'create_relation', 'create_local_form', 'add_dataset_field', 'append_dataset_rows'], required: true },
       target: { type: 'string', required: true },
       payloadJson: { type: 'string', required: true },
     },
@@ -267,6 +267,7 @@ export interface CanvasMaterials {
 /** 当前 Web PC 内置动作元数据及画布接入状态。 */
 export interface CanvasBuiltinActions {
   status: 'builtin-actions'
+  pages?: { pageId: string; name: string }[]
   modules: {
     namespace: string
     actions: {
@@ -282,6 +283,8 @@ export interface CanvasBuiltinActions {
 
 /** 顺序与分支事件共用的内置动作，参数为字面量。 */
 export type CanvasSequenceStep =
+  | { method: 'nav.toPage'; targetPageId: string; targetName: string }
+  | { method: 'modal.open' | 'modal.close' | 'dom.show' | 'dom.hide' | 'dom.enable' | 'dom.disable'; targetId: string }
   | { method: 'dataSetOpt.reload' | 'dataSetOpt.initCurrent'; targets: string[] }
   | { method: 'state.set'; stateKey: string; value: string }
   | { method: 'interaction.message'; content: string }
@@ -408,7 +411,7 @@ export interface CanvasReplyValue {
 export interface CanvasMountTarget {
   parentId: string
   tableName: string
-  fieldName: string
+  fieldNames: string[]
 }
 
 /** 浏览器在 mount 卡片内本地选定目标后提交给 Host 的输入。 */
@@ -457,6 +460,8 @@ export interface CanvasWriteScope {
   addParentIds: string[]
   editNodeIds: string[]
   editAddedNodes: boolean
+  /** 仅由 Host 从本次新增结算填入恢复回执，不接受模型提案传入。 */
+  addedButtonIds?: string[]
   /** 普通单按钮新增范围。label 省略时保留物料默认文案。 */
   buttonAdd?: { label?: string }
   /** 单个普通物料新增，仅授权该物料和指定的普通容器。 */

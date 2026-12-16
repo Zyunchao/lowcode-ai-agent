@@ -33,6 +33,14 @@ export function parseEventSequence(value: unknown): CanvasArgs<'lowcode_bind_eve
           || raw.stateKey in Object.prototype || !literal(raw.value)
           || /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/.test(raw.value)) return
       normalized.push({ method: raw.method, stateKey: raw.stateKey, value: raw.value })
+    } else if (raw.method === 'nav.toPage') {
+      if (Object.keys(raw).length !== 3 || !literal(raw.targetPageId) || !raw.targetPageId.trim()
+          || !literal(raw.targetName) || !raw.targetName.trim()) return
+      normalized.push({ method: raw.method, targetPageId: raw.targetPageId, targetName: raw.targetName })
+    } else if (['modal.open', 'modal.close', 'dom.show', 'dom.hide', 'dom.enable', 'dom.disable'].includes(raw.method)) {
+      if (Object.keys(raw).length !== 2 || !literal(raw.targetId) || !raw.targetId.trim()
+          || raw.targetId.trim() !== raw.targetId || raw.targetId.length > 200) return
+      normalized.push({ method: raw.method, targetId: raw.targetId })
     } else if (raw.method === 'dataSetOpt.reload' || raw.method === 'dataSetOpt.initCurrent') {
       if (Object.keys(raw).length !== 2 || !Array.isArray(raw.targets) || !raw.targets.length
           || !raw.targets.every(isDesignValueTarget) || new Set(raw.targets).size !== raw.targets.length) return
@@ -51,7 +59,6 @@ export function parseEventSequence(value: unknown): CanvasArgs<'lowcode_bind_eve
     }
     return { nodeId: record.nodeId, event: record.event, stepsJson: JSON.stringify(condition) }
   }
-  if (normalized.length === 1 && !('targets' in normalized[0])) return
   if (new Set(normalized.map(step => step.method)).size !== normalized.length) return
   return { nodeId: record.nodeId, event: record.event, stepsJson: JSON.stringify(normalized) }
 }

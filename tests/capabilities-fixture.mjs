@@ -70,10 +70,18 @@ export function capabilitiesScript({ toolCallResponse: call, textResponse }) {
     },
     options => {
       assert.equal(toolResult(options, 'sequence-tampered').status, 'blocked')
+      return call('label-before', 'lowcode_set_node_prop', { nodeId: sequenceArgs.nodeId, prop: 'children', value: '越权' })
+    },
+    options => {
+      assert.equal(toolResult(options, 'label-before').status, 'blocked')
       return call('sequence-apply', 'lowcode_bind_event_sequence', sequenceArgs)
     },
     options => {
       assert.equal(toolResult(options, 'sequence-apply').status, 'applied')
+      return call('label-after', 'lowcode_set_node_prop', { nodeId: sequenceArgs.nodeId, prop: 'children', value: '越权' })
+    },
+    options => {
+      assert.equal(toolResult(options, 'label-after').status, 'blocked')
       return call('sequence-repeat', 'lowcode_bind_event_sequence', sequenceArgs)
     },
     options => {

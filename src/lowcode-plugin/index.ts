@@ -62,7 +62,10 @@ type WriteGrant = {
   scope: CanvasWriteScope
   added: Map<string, string>
   addedButtonId?: string
-  nodeAdded?: true
+  addedButtonIds: Set<string>
+  stepApplied?: true
+  /** 同一直接请求中已结算的普通节点操作，续步仅可编辑实际新增的节点。 */
+  completed?: CanvasResult[]
   nodesWrapped?: true
   boundEvents: Set<string>
   createdStates: Set<string>
@@ -185,6 +188,7 @@ export async function apply(ctx: any) {
       createdStates: new Set(),
       designValueAdded: false,
       mountedPageObject: false,
+      addedButtonIds: new Set(),
     }
     const previous = memory.confirmed
     if (previous) {
@@ -236,6 +240,10 @@ export async function apply(ctx: any) {
     }
     for (const settlement of unknown) {
       const args = (settlement.args ?? {}) as Record<string, unknown>
+      if (settlement.tool === 'lowcode_bind_message') delete scope.messageOnAddedButton
+      if (settlement.tool === 'lowcode_bind_state_set') delete scope.stateChange
+      if (settlement.tool === 'lowcode_bind_page_method') delete scope.pageMethodBinding
+      if (settlement.tool === 'lowcode_bind_event_sequence') delete scope.eventSequence
       if (settlement.tool === 'lowcode_wrap_nodes') delete scope.nodeWrap
       if (settlement.tool === 'lowcode_move_node') delete scope.nodeMove
       if (settlement.tool === 'lowcode_set_node_appearance') delete scope.nodeAppearance
@@ -329,9 +337,12 @@ export async function apply(ctx: any) {
           return JSON.stringify({ status: 'failed', code: 'missing-payload-type', reason: '初值问题允许手填时，必须声明 payloadType。纯文本字符串设为 string，其他 JSON 值设为 json。' })
       }
       const template = parseScopeTemplate(proposal.scope, questions)
-      if (!template) return JSON.stringify({ status: 'failed', code: 'invalid-scope', reason: '写入范围不合法：' + scopeSchemaHint })
+      if (!template) return JSON.stringify({ status: 'failed', code: 'invalid-scope',
+        reason: proposal.scope.nodeLiteral || proposal.scope.nodeAppearance
+          ? 'scope 只填 nodeLiteral 或 nodeAppearance 其中一项，不附带 editNodeIds、editAddedNodes 或其他范围。直接属性填 nodeId、prop、valueJson，valueJson 为 JSON.stringify 的结果。内联样式填 nodeId、kind=style、key、value。'
+          : '写入范围不合法：' + scopeSchemaHint })
       const operation = template.designValueAdd?.op
-      const changingContext = operation === 'update_watch' || operation === 'update_method_flow'
+      const changingContext = operation === 'create_relation' || operation === 'update_watch' || operation === 'update_method_flow'
         || operation === 'update_mounted_state_set' || operation === 'update_inject' || operation === 'update_provide'
       if (changingContext && (questions.length || template.editNodeIds.length
           || template.addParentIds.length || template.editAddedNodes
@@ -365,10 +376,15 @@ export async function apply(ctx: any) {
       }
       const changingBinding = template.nodeAppearance?.kind === 'replace_state_binding'
         || template.nodeAppearance?.kind === 'clear_state_binding'
+        || template.nodeAppearance?.kind === 'clone_form_dataset'
         || template.nodeAppearance?.kind === 'rebind_form_dataset'
         || template.designValueAdd?.op === 'update_computed'
         || changingContext || !!binding?.previousMethodKey
-      const directWrite = proposal.executeNow && !questions.length && !directInput?.reviewOnly && !changingBinding
+      // 首次 executeNow 发起本请求的审查，新增结算后的每个普通属性仍须独立审查。
+      const prior = current?.authorization
+      const completed = prior?.grant.completed
+      const followUp = completed && prior.grant.stepApplied
+      const directWrite = (proposal.executeNow || followUp) && !questions.length && !directInput?.reviewOnly && !changingBinding
       if (directWrite) {
         if (!template.composeAddedRegion && !template.pageObjectMount && template.addParentIds.length) {
           if (template.addParentIds.length !== 1)
@@ -381,13 +397,24 @@ export async function apply(ctx: any) {
       const wrapping = !!template.nodeWrap
       if (directWrite || singleButton || wrapping || changingBinding) {
         const requestId = current?.directRequestId
-        if (!requestId || !directInput || !canContinue() || (directWrite && (current.authorization || editor.authorization || editor.pending.size)))
+        if (!requestId || !directInput || !canContinue() || (directWrite && (
+          editor.pending.size || prior !== editor.authorization || (prior && (!completed || !prior.grant.stepApplied)))))
           return JSON.stringify({ status: 'blocked', reason: '当前写入提案缺少可核对的本轮用户请求，或已存在授权。请在原授权范围继续，或等待用户明确提出新修改。' })
         const scope = directWrite ? parseScope(template) : undefined
         if (directWrite && (!scope || scope.pageObjectMount))
           return JSON.stringify({ status: 'failed', code: 'invalid-scope', reason: '直接执行需要完整结构化范围；PAGE 挂载使用专用本地选择卡。' })
-        const verdict = await reviewWriteIntent(ctx.llm, exec.agent, directInput.userInputs, { summary, scope: scope ?? template }, exec.signal)
-        if (!canContinue() || (directWrite && (current.authorization || editor.authorization || editor.pending.size)))
+        const next = scope && completed ? allowsNextStep(scope, completed) : true
+        if (!next)
+          return JSON.stringify({ status: 'blocked', reason: '续步须单独申请，只能使用本次新增节点和状态的真实回执，不可重复写入或扩展到其他目标。' })
+        // 单组件范围本身已包含完整落点，避免把其他操作的空权限字段当成本步的拒绝条件。
+        const reviewScope = scope?.nodeAdd ? { nodeAdd: scope.nodeAdd }
+          : scope?.nodeLiteral ? { nodeLiteral: scope.nodeLiteral }
+          : scope?.nodeAppearance ? { nodeAppearance: scope.nodeAppearance }
+          : scope ?? template
+        const verdict = await reviewWriteIntent(ctx.llm, exec.agent, directInput.userInputs,
+          next === true ? { summary, scope: reviewScope, completed }
+            : { scope: reviewScope, completed, appliedCount: next.appliedCount }, exec.signal)
+        if (!canContinue() || (directWrite && (current.authorization !== prior || editor.authorization !== prior || editor.pending.size)))
           return JSON.stringify({ status: 'blocked', reason: '本轮已停止或授权状态已变化。' })
         if (verdict === 'BUTTON_LABEL_REQUIRED')
           return JSON.stringify({ status: 'failed', code: 'button-label-required',
@@ -401,6 +428,7 @@ export async function apply(ctx: any) {
             reason: '无法确认是否可以使用默认按钮文案，尚未新增按钮。请从原话补齐明确的 buttonAdd.label；若原话不明确，先询问用户文案或是否使用默认文案。' })
         if (verdict === 'ALLOW' && scope) {
           const grant = seedGrant(summary, scope, { settlements: [] })
+          if (scope.nodeAdd || completed) grant.completed = completed ? [...completed] : []
           if (userSuppliedDesignValue(scope.designValueAdd?.payloadJson, directInput.userInputs))
             grant.userProvidedDesignValue = true
           const authorization = bindAuthorization(editor, sessionId, requestId, grant)
@@ -450,7 +478,7 @@ export async function apply(ctx: any) {
       if (!editorArgs) return JSON.stringify({ status: 'failed', reason: name === 'lowcode_add_design_value'
         ? '新增参数不符合设计态新增契约（op/target/payloadJson 类型不正确）。'
         : name === 'lowcode_bind_event_sequence'
-          ? '需要按钮 nodeId、onClick 和合法步骤。数组填写单个刷新或初始化动作或两项不同动作，分支流程填写 methodKey、whenTrue 和 whenFalse。'
+          ? '需要按钮 nodeId、onClick 和合法步骤。数组填写一个动作或两项不同动作，分支流程填写 methodKey、whenTrue 和 whenFalse。'
         : name === 'lowcode_bind_page_method'
           ? '页面方法绑定参数不符合契约（nodeId/event/methodKey/paramsJson：paramsJson 为基本 JSON 字面量数组字符串）。'
         : name === 'lowcode_wrap_nodes'
@@ -488,11 +516,14 @@ export async function apply(ctx: any) {
       if (writing) {
         if (result.status === 'applied' && dispatchedAuthorization) {
           const grant = dispatchedAuthorization.grant
+          grant.completed?.push(result)
           const applied = result as any
           if (name === 'lowcode_add_node' && typeof applied.nodeId === 'string' && typeof applied.componentName === 'string')
             grant.added.set(applied.nodeId, applied.componentName)
+          if (name === 'lowcode_add_node' && grant.scope.editAddedNodes && applied.componentName === 'TButton')
+            grant.addedButtonIds.add(applied.nodeId)
           if (name === 'lowcode_wrap_nodes') grant.nodesWrapped = true
-          if (name === 'lowcode_add_node' && grant.scope.nodeAdd) grant.nodeAdded = true
+          if (grant.completed || grant.scope.nodeLiteral || grant.scope.nodeAppearance) grant.stepApplied = true
           if (name === 'lowcode_add_node' && grant.scope.buttonAdd && applied.componentName === 'TButton')
             grant.addedButtonId = applied.nodeId
           if ((name === 'lowcode_bind_message' || name === 'lowcode_bind_state_set'
@@ -616,7 +647,7 @@ export async function apply(ctx: any) {
       if (decision.kind !== 'enter') return decision
       const userInputs = messages.filter(({ source }: any) => source.kind === 'user' || source.kind === 'retry')
       const previous = active.get(agent.session.id)
-      let directRequestId = previous?.turn === turn && !userInputs.length ? previous.directRequestId : undefined
+      let directRequestId = previous && previous.turn === turn && !userInputs.length ? previous.directRequestId : undefined
       let authorization = previous?.turn === turn ? previous?.authorization : undefined
       if (previous?.turn !== turn) {
         const first = userInputs.length === 1 ? userInputs[0].source.rpcId : undefined
@@ -625,7 +656,7 @@ export async function apply(ctx: any) {
       } else if (userInputs.length) {
         authorization = undefined
       }
-      const pageObjectTurn = (previous?.turn === turn && previous.pageObjectTurn) || userInputs.some(
+      const pageObjectTurn = (previous && previous.turn === turn && previous.pageObjectTurn) || userInputs.some(
         ({ source }: any) => source.rpcId && inputs.get(agent.session.id + ':' + source.rpcId)?.grant.scope.pageObjectMount)
       active.set(agent.session.id, { turn, authorization, directRequestId, pageObjectTurn: !!pageObjectTurn })
       return decision
@@ -686,6 +717,7 @@ export async function apply(ctx: any) {
       const pending = editor.cards.get(parsed.cardId)
       if (!pending || editor.stopping) throw new RemoteError('lowcode/card-invalid', 'The card is no longer answerable', {})
       const card = pending.card
+      if (card.kind === 'mount') throw new RemoteError('gateway/bad-request', '请在编辑器本地选择挂载目标', {})
       const questions = card.kind === 'clarification' ? card.questions
         : card.kind === 'confirmation' ? card.questions ?? [] : []
       const validated = validateAnswers(questions, parsed.answers)
@@ -705,7 +737,7 @@ export async function apply(ctx: any) {
             : (() => { const scope = parseScope(card.scope); return scope ? { scope } : { error: '提案范围不合法' } })()
           if ('error' in resolved) throw new RemoteError('gateway/bad-request', resolved.error, {})
           finalScope = resolved.scope
-          if (resolved.userProvided) templateUserProvided = true
+          if ('userProvided' in resolved && resolved.userProvided) templateUserProvided = true
           decision = 'confirmed'
         } else {
           finalScope = card.scope
@@ -717,7 +749,7 @@ export async function apply(ctx: any) {
       const resumedCallIds: string[] = []
       closeCard(editor, card.cardId)
       let grant: WriteGrant | undefined
-      if (decision === 'confirmed' && finalScope) {
+      if (card.kind === 'confirmation' && finalScope) {
         grant = seedGrant(card.summary, finalScope, editor.memory)
         // 独立确认只允许当前按钮重新绑定一次，成功后仍由 boundEvents 防止重复执行。
         if (finalScope.pageMethodBinding?.previousMethodKey)
@@ -726,13 +758,15 @@ export async function apply(ctx: any) {
           grant.userProvidedDesignValue = true
         // PAGE 挂载是一次性本地选择，不成为后续原话提交的同范围授权。
         if (!finalScope.pageObjectMount) editor.memory.confirmed = grant
-      } else if (decision === 'resume' && finalScope) {
+      } else if (card.kind === 'resume' && finalScope) {
         for (const settlement of editor.memory.settlements) {
           if (settlement.result.status !== 'unknown' || settlement.resumed) continue
           settlement.resumed = true
           resumedCallIds.push(settlement.callId)
         }
         grant = seedGrant(card.summary, finalScope, editor.memory)
+        if (finalScope.editAddedNodes && confirmedSnapshot)
+          grant.addedButtonIds = new Set(confirmedSnapshot.addedButtonIds)
         editor.memory.confirmed = grant
       }
       const requestId = randomUUID()
@@ -775,19 +809,20 @@ export async function apply(ctx: any) {
     @Remote
     async mountTarget(sessionId: string, editorId: string, input: unknown, signal: AbortSignal): Promise<CanvasMountTargetValue> {
       const editor = this.boundEditor(sessionId, editorId)
-      if (!isRecord(input) || Object.keys(input).some(key => !['cardId', 'parentId', 'tableName', 'fieldName', 'label'].includes(key)))
+      if (!isRecord(input) || Object.keys(input).some(key => !['cardId', 'parentId', 'tableName', 'fieldNames', 'label'].includes(key)))
         throw new RemoteError('gateway/bad-request', 'Invalid mount target', {})
-      const { cardId, parentId, tableName, fieldName, label } = input
+      const { cardId, parentId, tableName, fieldNames, label } = input
       if (typeof cardId !== 'string' || !cardId || cardId.length > 100)
         throw new RemoteError('gateway/bad-request', 'Invalid mount card', {})
-      if ([parentId, tableName, fieldName].some(value => typeof value !== 'string' || !(value as string).trim() || (value as string).length > 200)
+      if (!isIdList(fieldNames) || !fieldNames.length || new Set(fieldNames).size !== fieldNames.length
+          || [parentId, tableName].some(value => typeof value !== 'string' || !(value as string).trim() || (value as string).length > 200)
           || label !== undefined && (typeof label !== 'string' || !label.trim() || label.length > 100))
         throw new RemoteError('gateway/bad-request', 'Invalid mount target', {})
       if (editor.stopping || editor.admitting) throw new RemoteError('lowcode/editor-busy', 'A canvas control request is in progress', {})
       const pending = editor.cards.get(cardId)
       if (!pending || pending.card.kind !== 'mount')
         throw new RemoteError('lowcode/card-invalid', 'The mount card is no longer answerable', {})
-      const target: CanvasMountTarget = { parentId: parentId as string, tableName: tableName as string, fieldName: fieldName as string }
+      const target: CanvasMountTarget = { parentId: parentId as string, tableName: tableName as string, fieldNames }
       const scope = parseScope({ addParentIds: [target.parentId], editNodeIds: [], editAddedNodes: false, pageObjectMount: target })
       if (!scope) throw new RemoteError('gateway/bad-request', 'Invalid mount target', {})
       closeCard(editor, cardId)
@@ -950,6 +985,7 @@ function scopeText(scope: CanvasWriteScopeTemplate | CanvasWriteScope): string {
 function authorizationValue(authorization: Authorization): CanvasAuthorization {
   const scope = structuredClone(authorization.grant.scope)
   if (scope.editAddedNodes) {
+    if (authorization.grant.addedButtonIds.size) scope.addedButtonIds = [...authorization.grant.addedButtonIds]
     for (const nodeId of authorization.grant.added.keys()) {
       if (!scope.editNodeIds.includes(nodeId)) scope.editNodeIds.push(nodeId)
     }
@@ -961,12 +997,12 @@ function authorizationValue(authorization: Authorization): CanvasAuthorization {
 function replyContinuation(pending: PendingCard, questions: CanvasQuestion[], answers: CanvasAnswer[],
   decision: CanvasReplyDecision, scope: CanvasWriteScope | undefined): string {
   const { card } = pending
-  if (decision === 'clarification') {
+  if (card.kind === 'clarification') {
     return [
       '用户已答复原问题。',
       `原待定操作：${pending.context}`,
       `答复：\n${formatAnswers(questions, answers)}`,
-      card.kind === 'clarification' && card.continueWrite
+      card.continueWrite
         ? '请按答复继续原明确搭建指令。目标与参数已确定时调用 lowcode_request_write，设 executeNow: true 后直接执行。'
         : '继续只读澄清，不调用画布写入工具。',
     ].join('\n')
@@ -992,7 +1028,7 @@ function replyContinuation(pending: PendingCard, questions: CanvasQuestion[], an
 }
 
 /** PAGE 挂载工具返回模型时只保留状态，内部标识与理由留在本地结算。 */
-function modelValueFor(tool: CanvasTool, value: { status: string; [key: string]: unknown }): object {
+function modelValueFor<T extends { status: string }>(tool: CanvasTool, value: T): object {
   return tool === 'lowcode_mount_page_object' ? { status: value.status } : value
 }
 
@@ -1034,14 +1070,14 @@ function parseJsonProposal(value: unknown): { summary: string; scope: Record<str
 }
 
 /** 模型提交写入范围时的精简 schema 说明，用于可自纠错的失败原因。 */
-const scopeSchemaHint = 'scope 形如 { addParentIds?: string[], editNodeIds?: string[], editAddedNodes?: boolean, 以及 designValueAdd/designFieldUpdate/stateUpdate/stateChange/pageMethodBinding/eventSequence/nodeAdd/nodeLiteral/nodeAppearance/nodeMove/nodeWrap/buttonAdd/buttonLabelEdit/composeAddedRegion/messageOnAddedButton 之一或多个 }；designValueAdd = { op, target, payloadJson(JSON 字符串) }；eventSequence = { nodeId, event: "onClick", stepsJson }，stepsJson 是 JSON 字符串，单次刷新或初始化也用数组，同类多个目标放在一个数据集动作的 targets 数组内；pageMethodBinding = { nodeId, event: "onClick", methodKey, previousMethodKey?, paramsJson? }。相对移动 nodeMove = { nodeId, fromParentId, toParentId, anchorId?, position? }。普通组件新增范围 nodeAdd = { parentId, componentName, slotName? }，单独提交。单按钮新增范围 buttonAdd = { label?: string }，指定文案时填写原文。占位只能放在 designValueAdd.target 或 payloadJson。填充 payloadJson 且允许自由输入的问题必须声明 payloadType 为 string 或 json。'
+const scopeSchemaHint = 'scope 形如 { addParentIds?: string[], editNodeIds?: string[], editAddedNodes?: boolean, 以及 designValueAdd/designFieldUpdate/stateUpdate/stateChange/pageMethodBinding/eventSequence/nodeAdd/nodeLiteral/nodeAppearance/nodeMove/nodeWrap/buttonAdd/buttonLabelEdit/composeAddedRegion/messageOnAddedButton 之一或多个 }；designValueAdd = { op, target, payloadJson(JSON 字符串) }；eventSequence = { nodeId, event: "onClick", stepsJson }，stepsJson 是 JSON 字符串，单动作也用数组，同类多个目标放在一个数据集动作的 targets 数组内；pageMethodBinding = { nodeId, event: "onClick", methodKey, previousMethodKey?, paramsJson? }。相对移动 nodeMove = { nodeId, fromParentId, toParentId, anchorId?, position? }。普通组件新增范围 nodeAdd = { parentId, componentName, slotName? }，单独提交。组合搭建先新增容器，子组件用真实父 ID 逐个新增，状态、属性绑定和事件分别申请。原指令还要求修改新增组件时，先新增，再用返回的真实 nodeId 逐项以 executeNow 申请 nodeLiteral 或 nodeAppearance 内联样式并执行，每项单独提交。单按钮新增范围 buttonAdd = { label?: string }，指定文案时填写原文。占位只能放在 designValueAdd.target 或 payloadJson。填充 payloadJson 且允许自由输入的问题必须声明 payloadType 为 string 或 json。'
 
 const scopeFields = new Set([
   'addParentIds', 'editNodeIds', 'editAddedNodes', 'nodeAdd', 'nodeLiteral', 'nodeAppearance', 'nodeMove', 'nodeWrap', 'buttonAdd', 'buttonLabelEdit', 'composeAddedRegion',
   'messageOnAddedButton', 'pageObjectMount', 'designValueAdd', 'designFieldUpdate', 'stateUpdate', 'stateChange',
   'pageMethodBinding', 'eventSequence',
 ])
-const designValueOps = new Set(['create_state', 'create_computed', 'update_computed', 'create_watch', 'update_watch', 'create_method_flow', 'update_method_flow', 'create_mounted_state_set', 'update_mounted_state_set', 'create_inject', 'update_inject', 'create_provide', 'update_provide', 'add_object_field', 'append_array_item', 'add_dataset_field', 'append_dataset_rows'])
+const designValueOps = new Set(['create_state', 'create_computed', 'update_computed', 'create_watch', 'update_watch', 'create_method_flow', 'update_method_flow', 'create_mounted_state_set', 'update_mounted_state_set', 'create_inject', 'update_inject', 'create_provide', 'update_provide', 'add_object_field', 'append_array_item', 'create_relation', 'create_local_form', 'add_dataset_field', 'append_dataset_rows'])
 const placeholderKeys = new Set(['$answer'])
 
 function isIdList(value: unknown): value is string[] {
@@ -1071,7 +1107,7 @@ function isSafeKey(value: unknown): value is string {
 function parseNodeLiteral(value: unknown): CanvasWriteScope['nodeLiteral'] {
   if (!isRecord(value) || Object.keys(value).some(key => !['nodeId', 'prop', 'valueJson'].includes(key))
       || !isSafeKey(value.nodeId) || !isSafeKey(value.prop)
-      || !/^[a-zA-Z][\w-]*$/.test(value.prop) || ['style', 'class'].includes(value.prop)
+      || !/^[a-zA-Z][\w-]*$/.test(value.prop) || ['style', 'class', 'children'].includes(value.prop)
       || /^on[A-Z]/.test(value.prop) || typeof value.valueJson !== 'string') return
   try {
     const literal: unknown = JSON.parse(value.valueJson)
@@ -1111,7 +1147,7 @@ function parseNodeAppearance(input: unknown): CanvasWriteScope['nodeAppearance']
     if (!isSafeKey(targetId) || !/^[a-zA-Z_][\w-]*$/.test(targetId)) return
     return { nodeId, kind, key, value, targetId }
   }
-  if (kind === 'rebind_form_dataset') {
+  if (kind === 'rebind_form_dataset' || kind === 'clone_form_dataset') {
     const keyPattern = /^[a-zA-Z][\w]*$/
     if (key !== 'data' || !isSafeKey(targetId) || !keyPattern.test(targetId)
         || !isSafeKey(value) || !keyPattern.test(value) || targetId === value) return
@@ -1155,7 +1191,7 @@ function parseNodeWrap(input: unknown): CanvasWriteScope['nodeWrap'] {
 }
 
 function isMachineString(value: unknown): value is string {
-  return typeof value === 'string' && !!value.trim() && !/\p{Script=Han}/u.test(value) && !value.includes('${') && !value.includes('{{')
+  return typeof value === 'string' && !/\p{Script=Han}/u.test(value) && !value.includes('${') && !value.includes('{{')
 }
 
 /** 省略 paramsJson 和空数组统一为无参数，非空基本字面量数组规范化为 JSON 字符串。 */
@@ -1165,7 +1201,7 @@ function parseMethodParams(value: unknown): { ok: true; value: string | undefine
   try {
     const parsed: unknown = JSON.parse(value)
     if (!Array.isArray(parsed) || parsed.length > 10) return { ok: false }
-    const isLiteral = (item: unknown) => item === null || typeof item === 'string' || typeof item === 'boolean'
+    const isLiteral = (item: unknown) => item === null || (typeof item === 'string' && !item.includes('${') && !item.includes('{{')) || typeof item === 'boolean'
       || typeof item === 'number' && Number.isFinite(item)
     if (!parsed.every(isLiteral)) return { ok: false }
     return { ok: true, value: parsed.length ? JSON.stringify(parsed) : undefined }
@@ -1249,13 +1285,15 @@ function parseScopeBase(record: Record<string, unknown>): CanvasWriteScope | und
     scope.buttonAdd = { ...(typeof buttonAdd.label === 'string' && { label: buttonAdd.label }) }
   }
   if (pageObjectMount !== undefined) {
-    if (!isRecord(pageObjectMount) || Object.keys(pageObjectMount).some(key => !['parentId', 'tableName', 'fieldName'].includes(key))
-        || !['parentId', 'tableName', 'fieldName'].every(key => isSafeKey((pageObjectMount as Record<string, unknown>)[key]))
+    if (!isRecord(pageObjectMount) || Object.keys(pageObjectMount).some(key => !['parentId', 'tableName', 'fieldNames'].includes(key))
+        || !isIdList(pageObjectMount.fieldNames) || !pageObjectMount.fieldNames.length
+        || new Set(pageObjectMount.fieldNames).size !== pageObjectMount.fieldNames.length
+        || !['parentId', 'tableName'].every(key => isSafeKey((pageObjectMount as Record<string, unknown>)[key]))
         || !addParentIds.includes(pageObjectMount.parentId as string)) return
     scope.pageObjectMount = {
       parentId: pageObjectMount.parentId as string,
       tableName: pageObjectMount.tableName as string,
-      fieldName: pageObjectMount.fieldName as string,
+      fieldNames: pageObjectMount.fieldNames,
     }
   }
   if (buttonLabelEdit !== undefined) {
@@ -1293,11 +1331,48 @@ function parseScopeBase(record: Record<string, unknown>): CanvasWriteScope | und
   return scope
 }
 
+// 只以同一请求已回读的新增事实确定落点。每一步仍须独立审查用户原话。
+function allowsNextStep(scope: CanvasWriteScope, completed: CanvasResult[]): boolean | { appliedCount: number } {
+  const { addParentIds, editNodeIds, editAddedNodes, ...actions } = scope
+  if (editAddedNodes || Object.keys(actions).length !== 1) return false
+  const done = completed.filter(item => item.status === 'applied')
+  const nodes = done.flatMap(item => 'componentName' in item && 'parentId' in item && !('nodeIdsJson' in item) ? [item] : [])
+  const created = (key: string) => done.some(item => 'op' in item && item.op === 'create_state' && item.target === key)
+  const { nodeAdd, buttonAdd, nodeLiteral, nodeAppearance, designValueAdd, eventSequence } = actions
+  if (addParentIds.length !== Number(!!buttonAdd) || editNodeIds.length !== Number(!!eventSequence)) return false
+  if (nodeAdd || buttonAdd) {
+    const child = nodeAdd ?? { parentId: addParentIds[0], componentName: 'TButton', slotName: undefined }
+    if (!nodes.some(node => node.nodeId === child.parentId)) return false
+    const appliedCount = nodes.filter(node => node.parentId === child.parentId && node.componentName === child.componentName
+      && node.slotName === child.slotName && node.label === buttonAdd?.label).length
+    if (!appliedCount) return true
+    // 单按钮仍只授权一次。普通同类续增交给独立审查，数量不取自工具提案。
+    return child.componentName !== 'TButton' && { appliedCount }
+  }
+  if (designValueAdd) return designValueAdd.op === 'create_state' && !created(designValueAdd.target)
+  if (eventSequence) {
+    const steps = JSON.parse(eventSequence.stepsJson)
+    return editNodeIds[0] === eventSequence.nodeId
+      && nodes.some(node => node.nodeId === eventSequence.nodeId && node.componentName === 'TButton')
+      && !done.some(item => 'event' in item && item.nodeId === eventSequence.nodeId)
+      && Array.isArray(steps) && steps.every(step => step.method === 'interaction.message'
+        || (step.method === 'state.set' && created(step.stateKey)))
+  }
+  const id = (nodeLiteral ?? nodeAppearance)?.nodeId
+  if (!nodes.some(node => node.nodeId === id)) return false
+  const style = nodeAppearance?.kind === 'style'
+  if (!nodeLiteral && !style && !(nodeAppearance?.kind === 'bind_state' && created(nodeAppearance.value))) return false
+  const key = nodeLiteral?.prop ?? nodeAppearance?.key
+  return !done.some(item => 'nodeId' in item && item.nodeId === id && (
+    ('prop' in item && !style && item.prop === key)
+    || ('key' in item && (item.kind === 'style') === style && item.key === key)))
+}
+
 /** 范围是否至少包含一种可执行写入动作。 */
 function hasCapability(scope: CanvasWriteScopeTemplate | CanvasWriteScope): boolean {
   return !!(scope.nodeWrap || scope.nodeMove || scope.nodeAppearance || scope.nodeLiteral || scope.nodeAdd || scope.designValueAdd || scope.designFieldUpdate || scope.stateUpdate || scope.stateChange
     || scope.eventSequence || scope.pageMethodBinding || scope.pageObjectMount || scope.buttonLabelEdit || scope.composeAddedRegion
-    || scope.messageOnAddedButton || scope.addParentIds.length || scope.editNodeIds.length)
+    || scope.messageOnAddedButton || scope.addParentIds.length)
 }
 
 /** 校验写入范围；designValueAdd 的 JSON 会规范化为可精确匹配的形式。 */
@@ -1423,6 +1498,7 @@ function resolveScopeTemplate(template: CanvasWriteScopeTemplate, questions: Can
 /** 当前授权内是否允许这次编辑器写入；窄范围与组合范围分别判定。 */
 function allowsCanvasWrite(grant: WriteGrant, tool: CanvasEditorTool, args: Record<string, unknown>): boolean {
   const { scope, added, boundEvents, createdStates } = grant
+  if (grant.stepApplied) return false
   if (scope.nodeWrap) return tool === 'lowcode_wrap_nodes' && !grant.nodesWrapped
     && args.parentId === scope.nodeWrap.parentId && args.componentName === scope.nodeWrap.componentName
     && args.nodeIdsJson === scope.nodeWrap.nodeIdsJson
@@ -1437,7 +1513,7 @@ function allowsCanvasWrite(grant: WriteGrant, tool: CanvasEditorTool, args: Reco
   if (scope.nodeLiteral) return tool === 'lowcode_set_node_literal'
     && args.nodeId === scope.nodeLiteral.nodeId && args.prop === scope.nodeLiteral.prop
     && args.valueJson === scope.nodeLiteral.valueJson
-  if (scope.nodeAdd) return tool === 'lowcode_add_node' && !grant.nodeAdded
+  if (scope.nodeAdd) return tool === 'lowcode_add_node'
     && args.parentId === scope.nodeAdd.parentId && args.componentName === scope.nodeAdd.componentName
     && args.slotName === scope.nodeAdd.slotName
   const component = added.get(args.nodeId as string)
@@ -1459,7 +1535,8 @@ function allowsCanvasWrite(grant: WriteGrant, tool: CanvasEditorTool, args: Reco
     case 'lowcode_mount_page_object': {
       const target = scope.pageObjectMount
       return !!target && !grant.mountedPageObject && args.parentId === target.parentId
-        && args.tableName === target.tableName && args.fieldName === target.fieldName
+        && args.tableName === target.tableName && Array.isArray(args.fieldNames)
+        && args.fieldNames.length === target.fieldNames.length && args.fieldNames.every((key, i) => key === target.fieldNames[i])
     }
     case 'lowcode_add_node': {
       if (args.slotName !== undefined) return false
@@ -1472,11 +1549,11 @@ function allowsCanvasWrite(grant: WriteGrant, tool: CanvasEditorTool, args: Reco
     }
     case 'lowcode_set_node_prop': {
       if (args.prop === 'children') {
-        if (scope.buttonAdd && !scope.editNodeIds.includes(args.nodeId as string))
-          return scope.buttonAdd.label !== undefined && args.nodeId === grant.addedButtonId
+        if (scope.buttonAdd && args.nodeId === grant.addedButtonId)
+          return scope.buttonAdd.label !== undefined
             && args.value === scope.buttonAdd.label
         if (scope.buttonLabelEdit) return args.nodeId === scope.buttonLabelEdit.nodeId && args.value === scope.buttonLabelEdit.value
-        return scope.editNodeIds.includes(args.nodeId as string) || !!scope.editAddedNodes && component === 'TButton'
+        return !!scope.editAddedNodes && grant.addedButtonIds.has(args.nodeId as string)
       }
       if (!scope.composeAddedRegion) return false
       return (args.prop === 'placeholder' && component === 'TInput')
@@ -1561,6 +1638,12 @@ function readSettlement(result: any, tool: CanvasTool, args: Record<string, unkn
         }
         modules.push({ namespace: module.namespace, actions })
       }
+      if (args.namespace === 'nav') {
+        if (!Array.isArray(result.pages) || result.pages.some((page: unknown) =>
+          !isRecord(page) || typeof page.pageId !== 'string' || typeof page.name !== 'string'))
+          return { status: 'failed', reason: '导航目录不符合契约' }
+        return { status: 'builtin-actions', modules, pages: result.pages.map(({ pageId, name }: { pageId: string; name: string }) => ({ pageId, name })) }
+      }
       return { status: 'builtin-actions', modules }
     }
     return { status: 'failed', reason: '无法读取内置动作目录' }
@@ -1615,8 +1698,11 @@ function readSettlement(result: any, tool: CanvasTool, args: Record<string, unkn
   if (result?.status === 'applied' && typeof result.nodeId === 'string' && result.nodeId.trim()) {
     if (tool === 'lowcode_mount_page_object' && typeof result.stateKey === 'string' && result.stateKey.trim())
       // 浏览器按契约只回 nodeId/stateKey；内部三元组由 Host 从本次授权填入本地结算。
-      return { status: 'applied', nodeId: result.nodeId, parentId: args.parentId as string,
-        tableName: args.tableName as string, fieldName: args.fieldName as string, stateKey: result.stateKey }
+      {
+        const mounted = { status: 'applied' as const, nodeId: result.nodeId, parentId: args.parentId as string,
+          tableName: args.tableName as string, fieldNames: args.fieldNames as string[], stateKey: result.stateKey }
+        return mounted
+      }
     if (tool === 'lowcode_add_node' && result.parentId === args.parentId && result.componentName === args.componentName
         && result.slotName === args.slotName && result.label === args.label)
       return { status: 'applied', nodeId: result.nodeId, parentId: result.parentId, componentName: result.componentName,

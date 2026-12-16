@@ -92,6 +92,23 @@ export function parseDesignValue(input: unknown): CanvasArgs<'lowcode_add_design
         if (!record(payload) || Object.keys(payload).length !== 2 || !Object.hasOwn(payload, 'value')
           || typeof payload.path !== 'string' || !payload.path.split('.').every(key)) return
         break
+      case 'create_relation':
+        if (!record(payload) || Object.keys(payload).length !== 3 || !isDesignValueTarget(payload.mainTable)
+            || payload.mainTable === target || !isDesignValueTarget(payload.mainField) || !isDesignValueTarget(payload.subField)) return
+        break
+      case 'create_local_form': {
+        if (!record(payload) || Object.keys(payload).length !== 3 || !key(payload.parentId)
+            || typeof payload.label !== 'string' || !payload.label.trim()
+            || !Array.isArray(payload.fields) || !payload.fields.length || payload.fields.length > 50) return
+        const names = new Set<string>()
+        for (const field of payload.fields) {
+          if (!record(field) || Object.keys(field).length !== 3 || !isDesignValueTarget(field.fieldKey)
+              || names.has(field.fieldKey) || typeof field.label !== 'string' || !field.label.trim()
+              || !['varchar', 'int', 'decimal', 'date'].includes(field.type as string)) return
+          names.add(field.fieldKey)
+        }
+        break
+      }
       case 'add_dataset_field':
         if (!record(payload) || !key(payload.fieldKey)) return
         if (payload.source === 'existing') {

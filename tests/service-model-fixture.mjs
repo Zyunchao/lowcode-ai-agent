@@ -172,8 +172,8 @@ export async function apply(ctx) {
     })))
     return
   }
-  if (scenario === 'ordinary-add') {
-    const adapter = new MockAdapter(ordinaryAddScript({ toolCallResponse, textResponse }))
+  if (scenario === 'siblings' || scenario === 'multi' || scenario === 'ordinary-add') {
+    const adapter = new MockAdapter(ordinaryAddScript({ toolCallResponse, textResponse, scenario }))
     const stream = adapter.stream.bind(adapter)
     adapter.stream = async function* (options) {
       if (options.purpose !== 'lowcode-write-review') {
@@ -181,7 +181,21 @@ export async function apply(ctx) {
         return
       }
       const { proposal } = JSON.parse(options.messages[0].content[0].text)
-      assert.deepEqual(proposal.scope.nodeAdd, { parentId: 'fixture-root', componentName: 'TCard' })
+      if (scenario === 'multi' || scenario === 'siblings') {
+        const child = proposal.scope.nodeAdd
+        const siblings = proposal.completed?.filter(item => item.componentName === child?.componentName && item.parentId === child?.parentId)
+        if (child && siblings?.length) {
+          assert.equal(proposal.appliedCount, siblings.length)
+          yield* textResponse(scenario === 'siblings' ? 'ALLOW 3' : 'ALLOW 1')
+        } else yield* textResponse('ALLOW')
+        return
+      }
+      if (proposal.completed) {
+        const target = proposal.scope.nodeLiteral ?? proposal.scope.nodeAppearance
+        assert.equal(target.nodeId, proposal.completed[0].nodeId)
+        assert.equal(proposal.completed.length, proposal.scope.nodeLiteral ? 1 : 2)
+        assert.ok(proposal.completed.every(result => result.status === 'applied'))
+      } else assert.deepEqual(proposal.scope.nodeAdd, { parentId: 'fixture-root', componentName: 'TCard' })
       yield* textResponse('ALLOW')
     }
     ctx.llm.registerAdapter(['plan35-service-fixture'], adapter)
